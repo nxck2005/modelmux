@@ -438,6 +438,9 @@ class Router:
 
         state = request.task_state
         assert state is not None
+        preflight = self._preflight_decision(request, state)
+        if preflight is not None:
+            return preflight
         try:
             async with asyncio.timeout(self._config.judge.deadline_ms / 1000):
                 result = await self._judge.evaluate(state)
@@ -450,6 +453,39 @@ class Router:
                 request, state, ReasonCode.JUDGE_UNAVAILABLE
             )
         return self._turn_decision(request, state, result)
+
+    def _preflight_decision(
+        self, request: RoutingRequest, state: TaskState
+    ) -> RouteDecision | None:
+        """Return a decision without judging when the judge cannot change it.
+
+        An unusable current route is recovered through the compatibility
+        fallback, which is independent of the judge scores. A first turn with
+        no compatible candidate, or one that cannot be applied before
+        generation, also stops regardless of the scores.
+        """
+        if request.current is not None:
+            if not self._current_valid(request):
+                return self._recovery_decision(request, state, None)
+            return None
+        if not self._any_candidate_compatible(request):
+            return self._decision(
+                request, RouteAction.STOP, ReasonCode.NO_COMPATIBLE_PROFILE
+            )
+        if not request.safe_to_apply_before_generation:
+            return self._decision(request, RouteAction.STOP, ReasonCode.UNSAFE_BOUNDARY)
+        return None
+
+    def _any_candidate_compatible(self, request: RoutingRequest) -> bool:
+        candidates = {
+            self._config.router.default,
+            self._config.router.compatibility_fallback,
+        }
+        candidates.update(rule.route for rule in self._config.policy.rules)
+        return any(
+            self._profile_compatible(profile_id, request) is not None
+            for profile_id in candidates
+        )
 
     def _turn_decision(
         self, request: RoutingRequest, state: TaskState, result: JudgeResult

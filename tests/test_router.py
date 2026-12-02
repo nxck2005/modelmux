@@ -296,6 +296,19 @@ async def test_no_configured_available_profile_stops() -> None:
     assert decision.reason_code is ReasonCode.NO_COMPATIBLE_PROFILE
     assert decision.target is None
     assert decision.continues_with_current is False
+    assert decision.observation is None
+    assert judge.calls == 0
+
+
+async def test_first_turn_unsafe_boundary_skips_judge() -> None:
+    judge = _FakeJudge(_profile_values(high_consequence=0.9))
+
+    decision = await Router(_config(), judge).route(_request(safe=False))
+
+    assert decision.action is RouteAction.STOP
+    assert decision.reason_code is ReasonCode.UNSAFE_BOUNDARY
+    assert decision.observation is None
+    assert judge.calls == 0
 
 
 async def test_required_capability_excludes_candidate() -> None:
@@ -468,6 +481,25 @@ async def test_invalid_current_uses_compatibility_fallback() -> None:
     assert decision.reason_code is ReasonCode.COMPATIBILITY_FALLBACK
     assert decision.target is not None
     assert decision.target.profile_id == "hard"
+    assert decision.observation is None
+    assert judge.calls == 0
+
+
+async def test_invalid_current_recovers_without_judge_when_judge_fails() -> None:
+    judge = _FakeJudge(error=JudgeError("unavailable"))
+    request = _request(
+        current=_current("normal"),
+        available=_availability("cheap", "hard"),
+    )
+
+    decision = await Router(_config(), judge).route(request)
+
+    assert decision.action is RouteAction.SWITCH
+    assert decision.reason_code is ReasonCode.COMPATIBILITY_FALLBACK
+    assert decision.target is not None
+    assert decision.target.profile_id == "hard"
+    assert decision.observation is None
+    assert judge.calls == 0
 
 
 async def test_tool_continuation_bypasses_judge() -> None:
@@ -676,9 +708,11 @@ async def test_recovery_fallback_respects_bound_history() -> None:
     assert decision.action is RouteAction.STOP
     assert decision.reason_code is ReasonCode.INCOMPATIBLE_HISTORY
     assert decision.continues_with_current is False
+    assert decision.observation is None
+    assert judge.calls == 0
 
 
-async def test_judge_failure_fallback_respects_bound_history() -> None:
+async def test_invalid_current_skips_judge_even_when_it_fails() -> None:
     judge = _FakeJudge(error=JudgeError("unavailable"))
     request = _request(
         current=_current("hard", model="model-hard"),
@@ -689,7 +723,9 @@ async def test_judge_failure_fallback_respects_bound_history() -> None:
     decision = await Router(_config(normal_provider="provider-b"), judge).route(request)
 
     assert decision.action is RouteAction.STOP
-    assert decision.reason_code is ReasonCode.INCOMPATIBLE_HISTORY
+    assert decision.reason_code is ReasonCode.NO_COMPATIBLE_PROFILE
+    assert decision.observation is None
+    assert judge.calls == 0
 
 
 async def test_recovery_fallback_stops_when_boundary_unsafe() -> None:
@@ -705,6 +741,8 @@ async def test_recovery_fallback_stops_when_boundary_unsafe() -> None:
     assert decision.action is RouteAction.STOP
     assert decision.reason_code is ReasonCode.UNSAFE_BOUNDARY
     assert decision.continues_with_current is False
+    assert decision.observation is None
+    assert judge.calls == 0
 
 
 async def test_current_model_mismatch_uses_recovery_fallback() -> None:
@@ -718,6 +756,8 @@ async def test_current_model_mismatch_uses_recovery_fallback() -> None:
     assert decision.reason_code is ReasonCode.COMPATIBILITY_FALLBACK
     assert decision.target is not None
     assert decision.target.profile_id == "hard"
+    assert decision.observation is None
+    assert judge.calls == 0
 
 
 async def test_current_model_mismatch_stops_tool_continuation() -> None:
@@ -848,6 +888,8 @@ async def test_invalid_current_recovers_with_lower_rank_fallback() -> None:
     assert decision.reason_code is ReasonCode.COMPATIBILITY_FALLBACK
     assert decision.target is not None
     assert decision.target.profile_id == "cheap"
+    assert decision.observation is None
+    assert judge.calls == 0
 
 
 async def test_incomplete_state_blocks_economy_compatibility_fallback() -> None:
