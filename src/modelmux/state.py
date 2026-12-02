@@ -20,8 +20,13 @@ from modelmux.types import (
     TOOLS_CHARS,
     BoundedText,
     Identifier,
+    NonNegativeInt,
     TaskState,
 )
+
+MAX_TASK_INPUT_MESSAGES = 1024
+MAX_TASK_INPUT_INSTRUCTIONS = 256
+MAX_TASK_INPUT_TOOLS = 256
 
 _TRUNCATION_MARKER = "\n[...truncated...]\n"
 _USER_ROLE = "user"
@@ -47,17 +52,57 @@ class ToolRecord(BaseModel):
     text: Annotated[str, Field(max_length=MAX_INPUT_RECORD_CHARS)]
 
 
+class TaskInput(BaseModel):
+    """Harness-neutral records for extraction by the core.
+
+    A caller may send these records instead of an already-extracted TaskState.
+    Upstream omission counts describe records the caller did not send; they are
+    folded into the extraction's omission flags so the economy veto cannot
+    treat a partial window as complete. The measured counts in the resulting
+    state describe the supplied records, not the unsent ones.
+    """
+
+    model_config = _STRICT
+
+    messages: Annotated[
+        tuple[MessageRecord, ...], Field(max_length=MAX_TASK_INPUT_MESSAGES)
+    ] = ()
+    instructions: Annotated[
+        tuple[MessageRecord, ...], Field(max_length=MAX_TASK_INPUT_INSTRUCTIONS)
+    ] = ()
+    tools: Annotated[
+        tuple[ToolRecord, ...], Field(max_length=MAX_TASK_INPUT_TOOLS)
+    ] = ()
+    messages_omitted: NonNegativeInt = 0
+    instructions_omitted: NonNegativeInt = 0
+    tools_omitted: NonNegativeInt = 0
+
+    def to_task_state(self) -> TaskState:
+        return extract_task_state(
+            self.messages,
+            instructions=self.instructions,
+            tools=self.tools,
+            messages_omitted=self.messages_omitted,
+            instructions_omitted=self.instructions_omitted,
+            tools_omitted=self.tools_omitted,
+        )
+
+
 def extract_task_state(
     messages: Sequence[MessageRecord],
     *,
     instructions: Sequence[MessageRecord] = (),
     tools: Sequence[ToolRecord] = (),
+    messages_omitted: int = 0,
+    instructions_omitted: int = 0,
+    tools_omitted: int = 0,
 ) -> TaskState:
     """Build a bounded judge view without altering the supplied records.
 
     The latest message with role ``user`` becomes ``latest_user``; everything
     before it is the prior history. Categories are bounded independently and
     blocks that do not fit are truncated or omitted with explicit counts.
+    ``*_omitted`` parameters count records the caller did not supply.
     """
     latest_index = _latest_user_index(messages)
     if latest_index is None:
@@ -78,18 +123,18 @@ def extract_task_state(
             (message.role, message.text) for message in messages[:latest_index]
         ]
 
-    history, history_omitted = _select(
+    history, history_blocks_omitted = _select(
         history_records,
         HISTORY_CHARS,
         limit=MAX_HISTORY_RECORDS,
         newest_first=True,
     )
-    instruction_blocks, instructions_omitted = _select(
+    instruction_blocks, instruction_blocks_omitted = _select(
         [(item.role, item.text) for item in instructions],
         INSTRUCTIONS_CHARS,
         limit=MAX_INSTRUCTION_RECORDS,
     )
-    tool_blocks, tools_omitted = _select(
+    tool_blocks, tool_blocks_omitted = _select(
         [(item.name, item.text) for item in tools],
         TOOLS_CHARS,
         limit=MAX_TOOL_RECORDS,
@@ -107,9 +152,9 @@ def extract_task_state(
         instructions=instruction_blocks,
         history=history,
         tool_excerpts=tool_blocks,
-        instructions_omitted=instructions_omitted,
-        history_omitted=history_omitted,
-        tools_omitted=tools_omitted,
+        instructions_omitted=instructions_omitted + instruction_blocks_omitted,
+        history_omitted=messages_omitted + history_blocks_omitted,
+        tools_omitted=tools_omitted + tool_blocks_omitted,
         message_count=len(messages),
         input_bytes=sum(len(text.encode("utf-8")) for text in provided_text),
         tool_count=len(tools),

@@ -108,6 +108,29 @@
       "title": "EventKind",
       "type": "string"
     },
+    "MessageRecord": {
+      "additionalProperties": false,
+      "description": "One caller-supplied message or instruction block.",
+      "properties": {
+        "role": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 1000000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "title": "MessageRecord",
+      "type": "object"
+    },
     "ProfileAvailability": {
       "additionalProperties": false,
       "description": "Caller-reported availability and factual control support for a profile.\n\n``reasoning_efforts``, ``max_output_tokens``, ``context_limit``, and\n``measured_input_tokens`` are None when the caller does not know the fact.\n``measured_input_tokens`` is a measurement for this profile only and must\nnot be copied from a different model.",
@@ -194,6 +217,59 @@
         "profile_id"
       ],
       "title": "ProfileAvailability",
+      "type": "object"
+    },
+    "TaskInput": {
+      "additionalProperties": false,
+      "description": "Harness-neutral records for extraction by the core.\n\nA caller may send these records instead of an already-extracted TaskState.\nUpstream omission counts describe records the caller did not send; they are\nfolded into the extraction's omission flags so the economy veto cannot\ntreat a partial window as complete. The measured counts in the resulting\nstate describe the supplied records, not the unsent ones.",
+      "properties": {
+        "messages": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MessageRecord"
+          },
+          "maxItems": 1024,
+          "title": "Messages",
+          "type": "array"
+        },
+        "instructions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MessageRecord"
+          },
+          "maxItems": 256,
+          "title": "Instructions",
+          "type": "array"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ToolRecord"
+          },
+          "maxItems": 256,
+          "title": "Tools",
+          "type": "array"
+        },
+        "messages_omitted": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Messages Omitted",
+          "type": "integer"
+        },
+        "instructions_omitted": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Instructions Omitted",
+          "type": "integer"
+        },
+        "tools_omitted": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Tools Omitted",
+          "type": "integer"
+        }
+      },
+      "title": "TaskInput",
       "type": "object"
     },
     "TaskState": {
@@ -302,6 +378,29 @@
       ],
       "title": "TaskState",
       "type": "object"
+    },
+    "ToolRecord": {
+      "additionalProperties": false,
+      "description": "One caller-supplied tool description or schema excerpt.",
+      "properties": {
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 1000000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "title": "ToolRecord",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -344,6 +443,13 @@
       }
     },
     {
+      "else": {
+        "properties": {
+          "task_input": {
+            "type": "null"
+          }
+        }
+      },
       "if": {
         "properties": {
           "event_kind": {
@@ -355,16 +461,50 @@
         ]
       },
       "then": {
-        "properties": {
-          "task_state": {
-            "not": {
-              "type": "null"
-            }
+        "anyOf": [
+          {
+            "properties": {
+              "task_state": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "task_state"
+            ]
+          },
+          {
+            "properties": {
+              "task_input": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "task_input"
+            ]
           }
-        },
-        "required": [
-          "task_state"
-        ]
+        ],
+        "not": {
+          "properties": {
+            "task_state": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "task_input": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "task_state",
+            "task_input"
+          ]
+        }
       }
     },
     {
@@ -430,6 +570,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/TaskState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "task_input": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TaskInput"
         },
         {
           "type": "null"

@@ -108,10 +108,12 @@ uv run modelmux serve --config examples/router.toml --port 8765
 ```
 
 `validate` prints structured JSON and never echoes configuration values.
-`serve` binds loopback only, requires the shared bearer token, and exposes:
+`serve` binds only `127.0.0.1`, `localhost`, or `::1`, requires the shared
+bearer token, and exposes:
 
 - `POST /v1/route` with a `RoutingRequest` body and a `RouteDecision` response.
 - `POST /v1/applications` with an `ApplicationResult` body.
+- `GET /v1/profiles` with the safe configured profile catalog.
 - `GET /healthz` without authentication.
 
 The service rejects browser `Origin` requests, validates `Host`, caps requests
@@ -121,6 +123,19 @@ in-memory session map is bounded by TTL and size; it is not a durable session
 authority. Route logs are structured JSON on stderr and contain identifiers,
 actions, reasons, configuration selections, judge identity, and scores, never
 prompt text or credentials.
+
+## OpenCode integration (experimental)
+
+The V2 plugin in [`integrations/opencode`](integrations/opencode) routes root
+OpenCode sessions through the local service. It applies the selected model and
+reasoning variant before generation, keeps the route through tool
+continuations, and relies on OpenCode's native model-switch notice. Tested with
+OpenCode 2.4.3.
+
+The plugin currently loads from this repository and expects an already-running
+`modelmux serve` process. See the
+[integration README](integrations/opencode/README.md) for setup and current
+limits.
 
 ## Quick start
 
@@ -281,8 +296,8 @@ booleans, judge identity checks, and the configuration snapshot) are in
 
 ## Versioned contracts
 
-The boundary types are `RoutingRequest`, `RouteDecision`, and
-`ApplicationResult`. JSON schemas are generated from these Pydantic models
+The boundary types are `RoutingRequest`, `RouteDecision`, `ApplicationResult`,
+and `ProfileCatalog`. JSON schemas are generated from these Pydantic models
 into [`contracts/v1/`](contracts/v1), and the test suite checks that they
 match:
 
@@ -293,6 +308,13 @@ uv run pytest
 
 Serialized examples live in [`contracts/v1/fixtures/`](contracts/v1/fixtures).
 
+- **Requests** carry exactly one of `task_state` or `task_input` on a
+  new-user-turn event. `task_input` lets a harness send raw bounded records
+  and lets the core perform extraction; upstream omission counts mark the
+  state incomplete when the caller sends only a window.
+- **Profile catalogs** expose configured profile IDs, providers, models,
+  effort, capabilities, rank, and known limits without credentials or judge
+  settings.
 - **Decisions** carry correlation IDs, the action and reason, a digest of the
   validated routing configuration (credential references excluded), the exact
   judge observation used (scores, observation kind, judge and model identity,
@@ -318,6 +340,8 @@ Serialized examples live in [`contracts/v1/fixtures/`](contracts/v1/fixtures).
 | Tool excerpts | 1,000 characters |
 | Serialized `TaskState` | 128 KiB |
 | One supplied message or tool record | 1,000,000 characters |
+| `TaskInput` messages | 1,024 items |
+| `TaskInput` instructions or tools | 256 items each |
 | Identifiers | 256 characters, no control or bidi characters |
 | Request and profile collections | 64 items |
 | Output-token values | 1,000,000 |
@@ -352,6 +376,12 @@ uv sync --locked --extra service
 
 - [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md): the roadmap
 - [docs/PROGRESS.md](docs/PROGRESS.md): the current handoff
+- [docs/OPENCODE_INTEGRATION_PLAN.md](docs/OPENCODE_INTEGRATION_PLAN.md): the
+  OpenCode integration milestones
+- [integrations/opencode/README.md](integrations/opencode/README.md): OpenCode
+  plugin setup and limits
+- [integrations/opencode/COMPATIBILITY.md](integrations/opencode/COMPATIBILITY.md):
+  tested OpenCode behavior
 - [docs/jev.md](docs/jev.md): the Jev adapter and its contract
 - [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md): threat model and limits
 - [CHANGELOG.md](CHANGELOG.md): changes and compatibility notes

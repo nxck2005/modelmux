@@ -44,9 +44,12 @@ def test_serve_rejects_missing_token(monkeypatch: pytest.MonkeyPatch) -> None:
     assert exit_code == 2
 
 
-def test_serve_rejects_non_loopback_host(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("host", ["0.0.0.0", "127.0.0.2"])
+def test_serve_rejects_unsupported_host(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
     monkeypatch.setenv("MODELMUX_SERVICE_TOKEN", "test-token")
 
-    exit_code = main(["serve", "--config", str(EXAMPLE_CONFIG), "--host", "0.0.0.0"])
+    exit_code = main(["serve", "--config", str(EXAMPLE_CONFIG), "--host", host])
 
     assert exit_code == 2

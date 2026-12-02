@@ -18,6 +18,7 @@ from modelmux.state import (
     MAX_TOOL_RECORDS,
     TOOLS_CHARS,
     MessageRecord,
+    TaskInput,
     ToolRecord,
     extract_task_state,
 )
@@ -375,3 +376,18 @@ def test_marks_missing_latest_user() -> None:
     state = extract_task_state([MessageRecord(role="assistant", text="orphan")])
     assert state.latest_user is None
     assert [block.text for block in state.history] == ["orphan"]
+
+
+def test_task_input_folds_upstream_omissions_into_extraction() -> None:
+    state = TaskInput(
+        messages=(MessageRecord(role="user", text="latest"),),
+        messages_omitted=3,
+        instructions_omitted=2,
+        tools_omitted=4,
+    ).to_task_state()
+
+    assert state.latest_user is not None
+    assert state.latest_user.text == "latest"
+    assert state.history_omitted == 3
+    assert state.instructions_omitted == 2
+    assert state.tools_omitted == 4

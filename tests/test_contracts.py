@@ -14,6 +14,7 @@ from modelmux.router import (
     ApplicationResult,
     ApplicationStatus,
     EffectiveConfiguration,
+    ProfileCatalog,
     RouteDecision,
     RoutingRequest,
 )
@@ -28,6 +29,7 @@ _FIXTURE_MODELS = {
     "routing-request.json": RoutingRequest,
     "routing-decision.json": RouteDecision,
     "application-result.json": ApplicationResult,
+    "profile-catalog.json": ProfileCatalog,
 }
 
 
@@ -86,6 +88,45 @@ def _request(**overrides: object) -> dict[str, Any]:
     payload = _fixture("routing-request.json")
     payload.update(overrides)
     return payload
+
+
+def test_routing_request_accepts_task_input() -> None:
+    payload = _request()
+    payload.pop("task_state")
+    payload["task_input"] = {
+        "messages": [{"role": "user", "text": "do the thing"}],
+    }
+
+    parsed = RoutingRequest.model_validate(payload)
+
+    assert parsed.task_state is not None
+    assert parsed.task_state.latest_user is not None
+    assert parsed.task_state.latest_user.text == "do the thing"
+    assert parsed.task_input is None
+    assert not list(Draft202012Validator(_schema(RoutingRequest)).iter_errors(payload))
+
+
+def test_routing_request_rejects_both_task_forms() -> None:
+    payload = _request(
+        task_input={"messages": [{"role": "user", "text": "do the thing"}]}
+    )
+
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        RoutingRequest.model_validate(payload)
+    assert list(Draft202012Validator(_schema(RoutingRequest)).iter_errors(payload))
+
+
+def test_routing_request_schema_rejects_task_input_on_tool_continuation() -> None:
+    payload = _request(
+        event_kind="tool_continuation",
+        task_state=None,
+        task_input={"messages": [{"role": "user", "text": "do the thing"}]},
+        current=_configuration().model_dump(),
+    )
+
+    with pytest.raises(ValidationError, match="only valid for new_user_turn"):
+        RoutingRequest.model_validate(payload)
+    assert list(Draft202012Validator(_schema(RoutingRequest)).iter_errors(payload))
 
 
 _INVALID_DECISIONS = [

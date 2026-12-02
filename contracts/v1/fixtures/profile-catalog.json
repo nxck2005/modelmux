@@ -1,0 +1,15 @@
+{
+  "profiles": [
+    {
+      "profile_id": "normal",
+      "provider": "example-provider",
+      "model": "example-provider/normal-placeholder-1",
+      "reasoning_effort": null,
+      "capabilities": ["text", "tools"],
+      "rank": 1,
+      "context_limit": 128000,
+      "output_default": 4096,
+      "output_max": 8192
+    }
+  ]
+}

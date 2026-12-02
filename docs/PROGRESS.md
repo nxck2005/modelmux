@@ -865,3 +865,218 @@ CLI. No local model, cache contract, or OpenCode integration.
   the four questions. Use a downloaded model, not training or ONNX, initially.
 - The service is an in-memory local boundary; restart recovery, durable
   sequencing, and multi-process coordination remain out of scope.
+
+## Milestone 2A review repairs
+
+### Scope
+
+Fix the two confirmed service bugs and remove code made unreachable by the
+judge preflight, plus the review's test and dependency cleanup. No router
+behavior change beyond documenting and pinning one preflight outcome.
+
+### Fixed
+
+- The service compares the bearer token as bytes. A non-ASCII `Authorization`
+  header now returns 401 instead of raising from `secrets.compare_digest` and
+  returning 500, and a non-ASCII token authenticates when the client sends the
+  same UTF-8 bytes. Two service tests cover both cases.
+- `modelmux serve` accepts only `127.0.0.1`, `localhost`, and `::1`, matching the
+  service `Host` allowlist. Other loopback addresses such as `127.0.0.2` now
+  fail at startup instead of starting and rejecting every request with
+  `invalid_host`. The CLI test covers the extra address.
+
+### Cleanup
+
+- Removed the invalid-current branch in `_active_decision`, both unsafe-boundary
+  branches in `_first_decision`, and the unsafe-boundary and history branches
+  in `_judge_failure_decision`; `_preflight_decision` makes each unreachable.
+- `_recovery_decision` no longer takes a judge result because both remaining
+  callers pass `None`.
+- Renamed and simplified the test at the old
+  `test_invalid_current_skips_judge_even_when_it_fails` to
+  `test_invalid_current_stops_when_fallback_is_unavailable`. It no longer uses a
+  failing judge, provider mismatch, or bound history, none of which affected
+  the result.
+- Removed the duplicate service dependencies from the CI install. The dev group
+  already contains Starlette and uvicorn.
+
+### Deliberate behavior choice
+
+A first turn where only `judgment_fallback` is usable now stops with
+`no_compatible_profile` before the judge runs. This keeps the outcome
+independent of judge availability: a successful judge already stopped there.
+The new regression uses a failing judge and asserts no call. CHANGELOG records
+the change.
+
+### Verification
+
+- `uv run pytest -q` passed: 252 tests.
+- `uv run ruff format --check src tests scripts`, `uv run ruff check src tests
+  scripts`, and `uv run mypy` passed (15 source files).
+- Reproduced both original bugs before the fix (500 and CLI accept), then
+  confirmed 401 and CLI exit 2 after.
+- Offline only; no live Jev, service process, or OpenCode run.
+
+### Remaining
+
+Unchanged from Milestone 2A: OpenCode integration, cache facts, local judge,
+durable service state, live Jev verification, and the benchmark scaffold.
+
+## Milestone 2B.0: OpenCode feasibility spike
+
+### Scope
+
+Verify the OpenCode V2 plugin hooks support the required routing flow before
+building the integration. The spike plugin and mock upstream stayed in a
+temporary directory and were not committed.
+
+### Verified
+
+- Target is OpenCode `2.4.3` with `@opencode/plugin` `2.4.3`.
+- `ctx.session.hook("prompt", ...)` runs before the first model request and can
+  await the routing decision.
+- `ctx.session.switchModel(...)` inside the prompt hook affects the **current**
+  turn. Read-back showed `mock/cheap#default` becoming `mock/hard#high`.
+- The `high` variant reached the upstream as `reasoning_effort: "high"` on the
+  first request and on the tool continuation.
+- The `context` hook ran before both requests, saw the switched model, and
+  `event.options.maxTokens = 64` produced `max_completion_tokens: 64`.
+- A server-part RPC event reached the TUI part and `ui.toast.show(...)`
+  rendered. OpenCode already shows `Switched model to Mock Hard (high)` for the
+  switch itself, so a second success toast would duplicate it.
+- Plugin cleanup ran on unload; the spike owned no child processes.
+
+### Created
+
+- `docs/OPENCODE_INTEGRATION_PLAN.md`: the integration milestones and gates.
+- `integrations/opencode/COMPATIBILITY.md`: tested hooks, evidence, and
+  limitations.
+
+### Decisions
+
+- Use the native OpenCode switch notice for successful switches. Keep a custom
+  TUI notice only for failures or special cases.
+- Do not use `experimental.model.resolve`; it is same-provider only and does
+  not change the session selection.
+
+### Verification
+
+- Headless `opencode run --standalone` against a local OpenAI-compatible mock
+  upstream; exact request bodies and plugin logs were inspected.
+- Interactive TUI under tmux: the switch notice and RPC toast were visible.
+- No paid provider calls. The mock upstream and plugin copied no prompts or
+  credentials into repository files.
+
+### Next
+
+Milestone 2B.1: add the harness-neutral task-input extraction path and the safe
+profile catalog endpoint, then fix the model ID convention before building the
+plugin package.
+
+## Milestone 2B.1: integration boundary additions
+
+### Scope
+
+Add the two core surfaces the OpenCode adapter needs before any TypeScript
+package is built: server-side task-state extraction and a safe profile catalog.
+No policy, routing behavior, or harness-specific types were added to the core.
+
+### Added
+
+- `TaskInput` carries message, instruction, and tool records plus explicit
+  upstream omission counts. `RoutingRequest.task_input` accepts it on a
+  new-user-turn event; Pydantic extracts the bounded `TaskState` before the
+  router runs. `task_state` and `task_input` are mutually exclusive.
+- `GET /v1/profiles` returns the configured profile catalog: profile ID,
+  provider, model, reasoning effort, capabilities, rank, context limit, and
+  output default/maximum. It contains no judge settings or credentials.
+- `ProfileCatalog` and `profile-catalog.schema.json`, with a default fixture.
+- The OpenCode adapter mapping treats `provider` as the OpenCode provider ID
+  and `model` as the model ID, stripping a leading `provider/` when present.
+  The existing example configuration remains valid, and model IDs containing a
+  slash (for example OpenRouter) remain possible.
+
+### Verification
+
+- `uv run pytest -q` passed: 264 tests. New tests cover task-input extraction,
+  upstream omission flags, mutual exclusion, the schema boundary, the
+  authenticated catalog endpoint, and routing from a `task_input` request.
+- `uv run ruff format --check src tests scripts`, `uv run ruff check src tests
+  scripts`, and `uv run mypy` passed (15 source files).
+- `uv run python scripts/generate_contract_schemas.py` regenerated the v1
+  schemas; the drift test passes.
+- Offline only; no live Jev or OpenCode run.
+
+## Milestone 2B.2–2B.3: OpenCode plugin and apply path
+
+### Scope
+
+Build the V2 plugin package, validate the versioned boundary at runtime, and
+implement the new-user-turn and tool-continuation flow against the local
+service. No gateway, policy, or thresholds were added to TypeScript.
+
+### Created
+
+- `integrations/opencode/package.json`, `tsconfig.json`, `bun.lock`, and
+  `README.md`.
+- `src/client.ts`: loopback-only client with bearer auth, timeouts, safe error
+  mapping, and Ajv validation against the committed v1 schemas.
+- `src/translate.ts`: transcript to `TaskInput`, profile/model mapping,
+  availability facts, routed-turn metadata, and revision calculation.
+- `src/index.ts`: prompt and context hooks, model/variant application,
+  application results, bounded failure recovery, tool-continuation checks, and
+  message metadata.
+- `src/rpc.ts` and `src/tui.tsx`: failure notices; successful switches use
+  OpenCode's native notice.
+- Offline Bun tests for translation and the client.
+- A Bun CI job pinned to Bun 1.4.5.
+
+### Behavior decisions
+
+- The prompt hook routes root sessions only. Child sessions, empty prompts, and
+  sessions whose model no longer matches the last modelmux decision are
+  skipped.
+- Successful switches rely on OpenCode's native model/variant notice. The TUI
+  part shows a toast only for failures and service unavailability.
+- The admitted user message carries the decision ID, revision, and effective
+  configuration. A later process reconstructs the current route from that
+  metadata.
+- A service outage on a new session fails closed; an already-applied route can
+  continue through a tool continuation.
+- The integration reports `required_capabilities=["tools"]` for normal OpenCode
+  sessions.
+
+### Verification
+
+- `bun run typecheck` passed.
+- `bun test` passed: 20 tests.
+- Mock end-to-end with the real plugin, local service, and OpenAI-compatible
+  upstream:
+  - first turn `mock/cheap#low`, `max_completion_tokens` 2048;
+  - second turn escalated to `mock/hard#high`, `max_completion_tokens` 8192;
+  - tool continuation stayed on `mock/hard#high`; the service returned `keep`
+    with no judge call;
+  - native `Switched variant to low` and `Switched model to Mock Hard (high)`
+    notices appeared;
+  - a separate OpenCode process reconstructed the current route from message
+    metadata;
+  - with the service stopped, a new session showed
+    `modelmux unavailable (unreachable)` and did not generate.
+- The Python suite remains at 264 passing tests; no core behavior changed in
+  this session.
+
+### Remaining
+
+- Application-failure recovery is implemented but not exercised end to end.
+- Cross-provider history portability is reported as true; it has only been
+  proven with one mock provider.
+- The service is started manually; automatic lifecycle and a user-facing
+  install flow are not implemented.
+- Usage, cost, and cache facts are not reported.
+- The plugin is repo-local and not published as an npm package.
+
+### Next
+
+Milestone 2B.6: decide and implement service lifecycle, finish the install and
+privacy docs, and add the remaining failure/cross-provider integration
+coverage.

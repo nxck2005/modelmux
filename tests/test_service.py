@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import httpx
@@ -122,6 +123,36 @@ def test_route_requires_bearer_token() -> None:
     assert wrong.status_code == 401
 
 
+def test_non_ascii_authorization_header_is_unauthorized() -> None:
+    with TestClient(_app(), raise_server_exceptions=False) as client:
+        response = client.post(
+            "/v1/route",
+            content="{}",
+            headers={b"authorization": b"Bearer \xff"},
+        )
+
+    assert response.status_code == 401
+
+
+def test_non_ascii_token_is_compared_as_bytes() -> None:
+    app = create_app(
+        _router(),
+        token="tökén",
+        allowed_hosts=frozenset({"testserver"}),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/route",
+            content=_request().model_dump_json(),
+            headers={
+                b"authorization": b"Bearer t\xc3\xb6k\xc3\xa9n",
+                b"content-type": b"application/json",
+            },
+        )
+
+    assert response.status_code == 200
+
+
 def test_browser_origin_is_rejected() -> None:
     with TestClient(_app()) as client:
         response = client.post(
@@ -155,6 +186,42 @@ def test_route_returns_decision() -> None:
     assert decision["action"] == "switch"
     assert decision["target"]["profile_id"] == "cheap"
     assert decision["observation"]["judge_id"] == "static"
+
+
+def test_route_accepts_task_input() -> None:
+    payload = _request().model_dump(mode="json")
+    payload.pop("task_state")
+    payload["task_input"] = {
+        "messages": [{"role": "user", "text": "rename the config key"}],
+    }
+    with TestClient(_app()) as client:
+        response = _post(client, "/v1/route", json.dumps(payload))
+
+    assert response.status_code == 200
+    assert response.json()["target"]["profile_id"] == "cheap"
+
+
+def test_profiles_require_bearer_token() -> None:
+    with TestClient(_app()) as client:
+        response = client.get("/v1/profiles")
+
+    assert response.status_code == 401
+
+
+def test_profiles_returns_safe_catalog() -> None:
+    with TestClient(_app()) as client:
+        response = client.get("/v1/profiles", headers=_headers())
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [profile["profile_id"] for profile in payload["profiles"]] == [
+        "cheap",
+        "normal",
+        "hard",
+    ]
+    assert payload["profiles"][0]["provider"] == "example-provider"
+    assert "api_key" not in response.text
+    assert "judge" not in response.text
 
 
 def test_invalid_request_is_safe() -> None:

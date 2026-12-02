@@ -1,0 +1,26 @@
+{
+  "name": "@modelmux/opencode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./tui": "./src/tui.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.4.3 <3"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.4.3",
+    "@types/bun": "latest",
+    "typescript": "^5.9.0"
+  }
+}

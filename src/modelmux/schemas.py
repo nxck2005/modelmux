@@ -12,12 +12,18 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from modelmux.router import ApplicationResult, RouteDecision, RoutingRequest
+from modelmux.router import (
+    ApplicationResult,
+    ProfileCatalog,
+    RouteDecision,
+    RoutingRequest,
+)
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "routing-request.schema.json": RoutingRequest,
     "routing-decision.schema.json": RouteDecision,
     "application-result.schema.json": ApplicationResult,
+    "profile-catalog.schema.json": ProfileCatalog,
 }
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import json
 import logging
 import os
@@ -14,6 +13,7 @@ from typing import Any
 from modelmux.config import ConfigError, JudgeKind, RouterConfig, load_config
 
 DEFAULT_TOKEN_ENV = "MODELMUX_SERVICE_TOKEN"
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -64,9 +64,12 @@ def _validate(path: str) -> int:
 
 
 def _serve(path: str, *, host: str, port: int, token_env: str) -> int:
-    if not _is_loopback(host):
+    if host not in _LOOPBACK_HOSTS:
         _print_json(
-            {"error": "non_loopback_host", "message": "V1 binds loopback only"},
+            {
+                "error": "non_loopback_host",
+                "message": "V1 serves 127.0.0.1, localhost, or ::1 only",
+            },
             stream=sys.stderr,
         )
         return 2
@@ -151,15 +154,6 @@ def _run_server(config: RouterConfig, *, host: str, port: int, token: str) -> in
         access_log=False,
     )
     return 0
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def _print_json(payload: dict[str, Any], *, stream: Any) -> None:

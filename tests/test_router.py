@@ -9,7 +9,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from modelmux.config import OutputLimits, RouterConfig, load_config
+from modelmux.config import (
+    OutputLimits,
+    PolicyConfig,
+    RouterConfig,
+    RouterReferences,
+    load_config,
+)
 from modelmux.judges import build_judge
 from modelmux.judges.base import JudgeError
 from modelmux.router import (
@@ -554,6 +560,30 @@ async def test_judge_unavailable_without_current_uses_judgment_fallback() -> Non
     assert decision.target.profile_id == "normal"
 
 
+async def test_first_turn_with_only_judgment_fallback_stops_before_judge() -> None:
+    judge = _FakeJudge(error=JudgeError("unavailable"))
+    config = _config().model_copy(
+        update={
+            "router": RouterReferences(
+                default="normal",
+                judgment_fallback="cheap",
+                compatibility_fallback="normal",
+                economy="cheap",
+            ),
+            "policy": PolicyConfig(rules=()),
+        }
+    )
+
+    decision = await Router(config, judge).route(
+        _request(available=_availability("cheap"))
+    )
+
+    assert decision.action is RouteAction.STOP
+    assert decision.reason_code is ReasonCode.NO_COMPATIBLE_PROFILE
+    assert decision.observation is None
+    assert judge.calls == 0
+
+
 async def test_judge_timeout_retains_current_and_cancels_work() -> None:
     judge = _FakeJudge(_profile_values(), delay=10.0)
     current = _current("normal")
@@ -665,6 +695,61 @@ async def test_router_copies_configuration() -> None:
     assert decision.target.model == "model-normal"
 
 
+async def test_task_input_is_extracted_before_routing() -> None:
+    judge = _FakeJudge(_profile_values(high_consequence=0.95))
+    payload = _request().model_dump()
+    payload["task_state"] = None
+    payload["task_input"] = {
+        "messages": [{"role": "user", "text": "review the migration"}],
+    }
+    request = RoutingRequest.model_validate(payload)
+
+    decision = await Router(_config(), judge).route(request)
+
+    assert request.task_state is not None
+    assert request.task_state.latest_user is not None
+    assert request.task_state.latest_user.text == "review the migration"
+    assert decision.action is RouteAction.SWITCH
+    assert decision.reason_code is ReasonCode.RULE_MATCH
+    assert decision.target is not None
+    assert decision.target.profile_id == "hard"
+
+
+async def test_task_input_upstream_omission_vetoes_economy() -> None:
+    judge = _FakeJudge(_profile_values(routine=0.95, reasoning_demand=0.10))
+    payload = _request().model_dump()
+    payload["task_state"] = None
+    payload["task_input"] = {
+        "messages": [{"role": "user", "text": "rename the key"}],
+        "messages_omitted": 1,
+    }
+
+    decision = await Router(_config(), judge).route(
+        RoutingRequest.model_validate(payload)
+    )
+
+    assert decision.action is RouteAction.SWITCH
+    assert decision.reason_code is ReasonCode.ECONOMY_VETOED
+    assert decision.target is not None
+    assert decision.target.profile_id == "normal"
+
+
+def test_profile_catalog_exposes_only_safe_profile_facts() -> None:
+    config = load_config(EXAMPLE_CONFIG)
+    catalog = Router(config, build_judge(config.judge)).profile_catalog()
+
+    assert [profile.profile_id for profile in catalog.profiles] == [
+        "cheap",
+        "normal",
+        "hard",
+    ]
+    assert catalog.profiles[0].provider == "example-provider"
+    assert catalog.profiles[0].reasoning_effort == "low"
+    assert catalog.profiles[0].output_default == 2048
+    assert "api_key" not in catalog.model_dump_json()
+    assert "judge" not in catalog.model_dump_json()
+
+
 async def test_end_to_end_offline_scenario() -> None:
     config = load_config(EXAMPLE_CONFIG)
     router = Router(config, build_judge(config.judge))
@@ -712,15 +797,14 @@ async def test_recovery_fallback_respects_bound_history() -> None:
     assert judge.calls == 0
 
 
-async def test_invalid_current_skips_judge_even_when_it_fails() -> None:
-    judge = _FakeJudge(error=JudgeError("unavailable"))
+async def test_invalid_current_stops_when_fallback_is_unavailable() -> None:
+    judge = _FakeJudge(_profile_values())
     request = _request(
         current=_current("hard", model="model-hard"),
         available=_availability("cheap", "normal"),
-        history_portable=False,
     )
 
-    decision = await Router(_config(normal_provider="provider-b"), judge).route(request)
+    decision = await Router(_config(), judge).route(request)
 
     assert decision.action is RouteAction.STOP
     assert decision.reason_code is ReasonCode.NO_COMPATIBLE_PROFILE

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from modelmux.config import ModelProfile, PositiveInt, RouterConfig
 from modelmux.judges.base import JudgeError, TaskJudge
 from modelmux.policy import match_rule
+from modelmux.state import TaskInput
 from modelmux.types import (
     Identifier,
     JudgeResult,
@@ -138,9 +139,25 @@ _ROUTING_REQUEST_SCHEMA_EXTRA: dict[str, Any] = {
                 "properties": {"event_kind": {"const": "new_user_turn"}},
             },
             "then": {
-                "required": ["task_state"],
-                "properties": {"task_state": {"not": {"type": "null"}}},
+                "anyOf": [
+                    {
+                        "required": ["task_state"],
+                        "properties": {"task_state": {"not": {"type": "null"}}},
+                    },
+                    {
+                        "required": ["task_input"],
+                        "properties": {"task_input": {"not": {"type": "null"}}},
+                    },
+                ],
+                "not": {
+                    "required": ["task_state", "task_input"],
+                    "properties": {
+                        "task_state": {"not": {"type": "null"}},
+                        "task_input": {"not": {"type": "null"}},
+                    },
+                },
             },
+            "else": {"properties": {"task_input": {"type": "null"}}},
         },
         {
             "if": {
@@ -236,6 +253,30 @@ class ProfileAvailability(BaseModel):
     measured_input_tokens: NonNegativeInt | None = None
 
 
+class ProfileDescriptor(BaseModel):
+    """Safe, harness-facing facts about one configured profile."""
+
+    model_config = _STRICT
+
+    profile_id: Identifier
+    provider: Identifier
+    model: Identifier
+    reasoning_effort: Identifier | None = None
+    capabilities: tuple[Identifier, ...]
+    rank: NonNegativeInt
+    context_limit: PositiveInt | None = None
+    output_default: OutputTokens | None = None
+    output_max: OutputTokens | None = None
+
+
+class ProfileCatalog(BaseModel):
+    """Configured profiles an integration can map to its native model refs."""
+
+    model_config = _STRICT
+
+    profiles: tuple[ProfileDescriptor, ...]
+
+
 class RoutingRequest(BaseModel):
     """A harness-neutral routing request.
 
@@ -265,6 +306,7 @@ class RoutingRequest(BaseModel):
     session_revision: NonNegativeInt
     event_kind: EventKind
     task_state: TaskState | None = None
+    task_input: TaskInput | None = None
     current: EffectiveConfiguration | None = None
     last_applied_decision_id: Identifier | None = None
     available_profiles: Annotated[
@@ -281,9 +323,21 @@ class RoutingRequest(BaseModel):
     recovery_used: StrictBool = False
 
     @model_validator(mode="after")
+    def _resolve_task_input(self) -> RoutingRequest:
+        if self.task_input is None:
+            return self
+        if self.task_state is not None:
+            raise ValueError("task_state and task_input are mutually exclusive")
+        if self.event_kind is not EventKind.NEW_USER_TURN:
+            raise ValueError("task_input is only valid for new_user_turn")
+        return self.model_copy(
+            update={"task_state": self.task_input.to_task_state(), "task_input": None}
+        )
+
+    @model_validator(mode="after")
     def _event_requirements(self) -> RoutingRequest:
         if self.event_kind is EventKind.NEW_USER_TURN and self.task_state is None:
-            raise ValueError("new_user_turn requires task_state")
+            raise ValueError("new_user_turn requires task_state or task_input")
         if self.event_kind is EventKind.TOOL_CONTINUATION and self.current is None:
             raise ValueError("tool_continuation requires a current configuration")
         if self.event_kind is EventKind.APPLICATION_FAILED:
@@ -423,6 +477,29 @@ class Router:
             )
         self._config_digest = _routing_config_digest(self._config)
 
+    def profile_catalog(self) -> ProfileCatalog:
+        """Return the configured profiles without credentials or judge settings."""
+        return ProfileCatalog(
+            profiles=tuple(
+                ProfileDescriptor(
+                    profile_id=profile_id,
+                    provider=profile.provider,
+                    model=profile.model,
+                    reasoning_effort=profile.reasoning_effort,
+                    capabilities=profile.capabilities,
+                    rank=profile.rank,
+                    context_limit=profile.context_limit,
+                    output_default=(
+                        profile.output.default if profile.output is not None else None
+                    ),
+                    output_max=(
+                        profile.output.max if profile.output is not None else None
+                    ),
+                )
+                for profile_id, profile in self._config.profiles.items()
+            )
+        )
+
     async def route(self, request: RoutingRequest) -> RouteDecision:
         started = time.perf_counter()
         decision = await self._route(request)
@@ -466,7 +543,7 @@ class Router:
         """
         if request.current is not None:
             if not self._current_valid(request):
-                return self._recovery_decision(request, state, None)
+                return self._recovery_decision(request, state)
             return None
         if not self._any_candidate_compatible(request):
             return self._decision(
@@ -533,10 +610,6 @@ class Router:
         result: JudgeResult,
     ) -> RouteDecision:
         if self._profile_compatible(candidate_id, request) is not None:
-            if not request.safe_to_apply_before_generation:
-                return self._decision(
-                    request, RouteAction.STOP, ReasonCode.UNSAFE_BOUNDARY, result=result
-                )
             return self._proposal(
                 request, candidate_id, reason, matched_rule_id, result
             )
@@ -545,10 +618,6 @@ class Router:
         if self._fallback_allowed(state, fallback_id) and self._profile_compatible(
             fallback_id, request
         ):
-            if not request.safe_to_apply_before_generation:
-                return self._decision(
-                    request, RouteAction.STOP, ReasonCode.UNSAFE_BOUNDARY, result=result
-                )
             return self._proposal(
                 request,
                 fallback_id,
@@ -571,9 +640,6 @@ class Router:
     ) -> RouteDecision:
         current = request.current
         assert current is not None
-        if not self._current_valid(request):
-            return self._recovery_decision(request, state, result)
-
         current_profile = self._config.profiles[current.profile_id]
         candidate_profile = self._config.profiles[candidate_id]
         if candidate_profile.rank <= current_profile.rank:
@@ -635,7 +701,6 @@ class Router:
         self,
         request: RoutingRequest,
         state: TaskState | None,
-        result: JudgeResult | None,
     ) -> RouteDecision:
         fallback_id = self._config.router.compatibility_fallback
         fallback_profile = self._config.profiles.get(fallback_id)
@@ -646,20 +711,17 @@ class Router:
         ):
             if not request.safe_to_apply_before_generation:
                 return self._decision(
-                    request, RouteAction.STOP, ReasonCode.UNSAFE_BOUNDARY, result=result
+                    request, RouteAction.STOP, ReasonCode.UNSAFE_BOUNDARY
                 )
             if not self._history_compatible(request, request.current, fallback_profile):
                 return self._decision(
-                    request,
-                    RouteAction.STOP,
-                    ReasonCode.INCOMPATIBLE_HISTORY,
-                    result=result,
+                    request, RouteAction.STOP, ReasonCode.INCOMPATIBLE_HISTORY
                 )
             return self._proposal(
-                request, fallback_id, ReasonCode.COMPATIBILITY_FALLBACK, None, result
+                request, fallback_id, ReasonCode.COMPATIBILITY_FALLBACK, None, None
             )
         return self._decision(
-            request, RouteAction.STOP, ReasonCode.NO_COMPATIBLE_PROFILE, result=result
+            request, RouteAction.STOP, ReasonCode.NO_COMPATIBLE_PROFILE
         )
 
     def _continuation_decision(self, request: RoutingRequest) -> RouteDecision:
@@ -684,7 +746,7 @@ class Router:
             return self._decision(
                 request, RouteAction.STOP, ReasonCode.RECOVERY_EXHAUSTED
             )
-        decision = self._recovery_decision(request, request.task_state, None)
+        decision = self._recovery_decision(request, request.task_state)
         if (
             decision.target is not None
             and decision.target == request.rejected_effective
@@ -708,14 +770,6 @@ class Router:
             and self._fallback_allowed(state, fallback_id)
             and self._profile_compatible(fallback_id, request) is not None
         ):
-            if not request.safe_to_apply_before_generation:
-                return self._decision(
-                    request, RouteAction.STOP, ReasonCode.UNSAFE_BOUNDARY
-                )
-            if not self._history_compatible(request, current, fallback_profile):
-                return self._decision(
-                    request, RouteAction.STOP, ReasonCode.INCOMPATIBLE_HISTORY
-                )
             return self._proposal(
                 request, fallback_id, ReasonCode.JUDGMENT_FALLBACK, None, None
             )

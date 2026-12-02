@@ -4,6 +4,40 @@ Notable changes are recorded here. The project is pre-1.0, so minor releases may
 contain compatibility changes; the compatibility notes below call out the
 changes that require a caller or configuration update.
 
+## Unreleased — OpenCode integration groundwork
+
+### Added
+
+- `RoutingRequest.task_input` accepts harness-neutral message, instruction,
+  and tool records and lets the core run `extract_task_state` before routing.
+  Upstream omission counts are folded into the extraction flags.
+- `GET /v1/profiles` returns the configured profile catalog without
+  credentials or judge settings.
+- A generated `profile-catalog.schema.json` and representative fixture.
+- `integrations/opencode`: a V2 plugin for OpenCode 2.4.3 with a typed loopback
+  client, schema-validated requests and responses, prompt/context hooks, model
+  and variant application, tool-continuation checks, TUI failure notices, and
+  offline Bun tests.
+- A Bun CI job for typechecking and integration tests.
+
+### Compatibility notes
+
+- A `new_user_turn` request must carry exactly one of `task_state` or
+  `task_input`. `task_input` is invalid on other event kinds.
+- The profile catalog exposes provider/model IDs, reasoning effort,
+  capabilities, rank, and known context/output limits. It is a mapping aid, not
+  proof of provider access.
+- The OpenCode plugin currently loads from the repository path, requires
+  `bun install` in `integrations/opencode`, and expects an already-running
+  local service. Automatic service startup is not implemented.
+- OpenCode's native switch notice is used for successful model/variant changes.
+  The TUI part shows a toast only for routing failures.
+- Child sessions and sessions whose model was manually changed outside modelmux
+  are skipped.
+- The integration records the decision, revision, and effective configuration
+  in the admitted user message metadata; it does not keep a separate session
+  database.
+
 ## Unreleased — judge preflight and local service
 
 ### Changed
@@ -14,6 +48,18 @@ changes that require a caller or configuration update.
 - A first turn with no compatible candidate, or one that cannot be applied
   before generation, stops without a judge call. Empty availability is handled
   the same way.
+- On a first turn where only the configured `judgment_fallback` profile is
+  usable, the router now stops with `no_compatible_profile` before calling the
+  judge. Previously a successful judge also stopped, but a judge failure could
+  switch to that profile, so the outcome depended on judge availability.
+
+### Fixed
+
+- A non-ASCII `Authorization` header now returns 401 instead of 500. The bearer
+  token is compared as bytes, so non-ASCII tokens also authenticate.
+- `modelmux serve` accepts only `127.0.0.1`, `localhost`, and `::1`, matching the
+  service's `Host` allowlist. Other loopback addresses used to start but reject
+  every request with `invalid_host`.
 
 ### Added
 

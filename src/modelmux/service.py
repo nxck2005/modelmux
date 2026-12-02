@@ -140,7 +140,7 @@ class _GuardMiddleware:
         max_concurrency: int,
     ) -> None:
         self.app = app
-        self._token = token
+        self._expected_authorization = f"Bearer {token}".encode()
         self._allowed_hosts = allowed_hosts
         self._max_request_bytes = max_request_bytes
         self._max_concurrency = max_concurrency
@@ -151,10 +151,10 @@ class _GuardMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        headers = {
-            key.decode("latin-1").lower(): value.decode("latin-1")
-            for key, value in scope["headers"]
+        raw_headers = {
+            key.decode("latin-1").lower(): value for key, value in scope["headers"]
         }
+        headers = {key: value.decode("latin-1") for key, value in raw_headers.items()}
         if "origin" in headers:
             await _send_json(send, 403, {"error": {"code": "origin_not_allowed"}})
             return
@@ -163,9 +163,8 @@ class _GuardMiddleware:
             await _send_json(send, 400, {"error": {"code": "invalid_host"}})
             return
         if scope["path"] != "/healthz":
-            authorization = headers.get("authorization", "")
-            expected = f"Bearer {self._token}"
-            if not secrets.compare_digest(authorization, expected):
+            authorization = raw_headers.get("authorization", b"")
+            if not secrets.compare_digest(authorization, self._expected_authorization):
                 await _send_json(
                     send,
                     401,
@@ -336,6 +335,9 @@ def create_app(
                 {"decision_id": result.decision_id, "status": result.status.value}
             )
 
+    async def profiles(request: Request) -> Response:
+        return JSONResponse(router.profile_catalog().model_dump(mode="json"))
+
     async def healthz(request: Request) -> Response:
         return JSONResponse({"status": "ok"})
 
@@ -349,6 +351,7 @@ def create_app(
         routes=[
             Route("/v1/route", route, methods=["POST"]),
             Route("/v1/applications", application, methods=["POST"]),
+            Route("/v1/profiles", profiles, methods=["GET"]),
             Route("/healthz", healthz, methods=["GET"]),
         ],
         lifespan=lifespan,

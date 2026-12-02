@@ -1,0 +1,122 @@
+{
+  "$defs": {
+    "ProfileDescriptor": {
+      "additionalProperties": false,
+      "description": "Safe, harness-facing facts about one configured profile.",
+      "properties": {
+        "profile_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Profile Id",
+          "type": "string"
+        },
+        "provider": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning Effort"
+        },
+        "capabilities": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Capabilities",
+          "type": "array"
+        },
+        "rank": {
+          "minimum": 0,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "context_limit": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Limit"
+        },
+        "output_default": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Default"
+        },
+        "output_max": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Max"
+        }
+      },
+      "required": [
+        "profile_id",
+        "provider",
+        "model",
+        "capabilities",
+        "rank"
+      ],
+      "title": "ProfileDescriptor",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Configured profiles an integration can map to its native model refs.",
+  "properties": {
+    "profiles": {
+      "items": {
+        "$ref": "#/$defs/ProfileDescriptor"
+      },
+      "title": "Profiles",
+      "type": "array"
+    }
+  },
+  "required": [
+    "profiles"
+  ],
+  "title": "ProfileCatalog",
+  "type": "object"
+}
