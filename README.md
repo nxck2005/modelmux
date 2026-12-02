@@ -20,6 +20,7 @@ strong one.
 [Quick start](#quick-start) ·
 [Configuration](#configuration) ·
 [Judges](#judges) ·
+[Service & CLI](#local-service-and-cli) ·
 [Security](#security-and-privacy) ·
 [Contracts](#versioned-contracts) ·
 [Development](#development)
@@ -32,10 +33,11 @@ strong one.
 It escalates as the work gets harder and does not drop back down.</em></p>
 
 > [!NOTE]
-> **Early development.** The routing core is built and tested: validated
-> configuration, bounded task-state extraction, the `static`, `rules`, and
-> `jev` judges, policy evaluation, and routing decisions. The local service and
-> harness integrations are not built yet.
+> **Early development.** The routing core and loopback service are built and
+> tested: validated configuration, bounded task-state extraction, the `static`,
+> `rules`, and `jev` judges, policy evaluation, routing decisions, the
+> `modelmux validate`/`serve` CLI, and the local HTTP boundary. Harness
+> integrations are not built yet.
 
 ## How it works
 
@@ -91,6 +93,34 @@ The router's rules:
 - If the judge fails or times out, the router keeps the current route or uses
   the judgment fallback.
 - Tool continuations skip the judge.
+
+## Local service and CLI
+
+The optional service exposes the same core decisions over a loopback HTTP
+boundary. The dev environment includes its dependencies; install them for a
+runtime-only environment with `uv sync --locked --extra service`. Then:
+
+```sh
+uv run modelmux validate --config examples/router.toml
+
+export MODELMUX_SERVICE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+uv run modelmux serve --config examples/router.toml --port 8765
+```
+
+`validate` prints structured JSON and never echoes configuration values.
+`serve` binds loopback only, requires the shared bearer token, and exposes:
+
+- `POST /v1/route` with a `RoutingRequest` body and a `RouteDecision` response.
+- `POST /v1/applications` with an `ApplicationResult` body.
+- `GET /healthz` without authentication.
+
+The service rejects browser `Origin` requests, validates `Host`, caps requests
+at 2 MiB and concurrency at 8, serializes work per session, deduplicates one
+decision per turn, and rejects stale or out-of-order application results. Its
+in-memory session map is bounded by TTL and size; it is not a durable session
+authority. Route logs are structured JSON on stderr and contain identifiers,
+actions, reasons, configuration selections, judge identity, and scores, never
+prompt text or credentials.
 
 ## Quick start
 
@@ -312,10 +342,10 @@ uv run pytest
 `uv run pytest` runs the focused offline tests; no API keys or network access
 are required.
 
-The optional service dependencies can be installed with:
+The optional service runtime dependencies can be installed with:
 
 ```sh
-uv sync --locked --dev --extra service
+uv sync --locked --extra service
 ```
 
 ### Project docs

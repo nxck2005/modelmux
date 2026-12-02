@@ -805,3 +805,63 @@ integration, or gateway was added.
   remain deferred; the Jev `include_*` switches are the current privacy
   mitigation.
 - Milestone 2 (service, CLI, OpenCode integration) is unchanged.
+
+## Milestone 2A: judge preflight and local control service
+
+### Scope
+
+Apply the two efficiency-review routing fixes and add the loopback service and
+CLI. No local model, cache contract, or OpenCode integration.
+
+### Router changes
+
+- `_preflight_decision` now runs before the judge. When the current effective
+  configuration is unusable, the router skips the judge and uses the
+  compatibility recovery path directly. A judge outage can no longer change
+  the recovery outcome.
+- A first turn with no compatible candidate, or one that cannot be applied
+  before generation, stops without calling the judge. The same preflight covers
+  an empty availability set.
+- Tool continuations and application-failure events still bypass the judge.
+- The old test that pinned the divergent invalid-current judge-failure behavior
+  now asserts `NO_COMPATIBLE_PROFILE` with no judge call. A new regression
+  covers invalid-current recovery while the judge is down.
+
+### Service and CLI
+
+- `src/modelmux/service.py`: Starlette app with `POST /v1/route`,
+  `POST /v1/applications`, and `GET /healthz`.
+- Bearer authentication with `secrets.compare_digest`; `Origin` rejection;
+  loopback `Host` validation; 2 MiB request cap while reading; fail-fast
+  concurrency cap of 8; structured JSON logs on stderr.
+- Bounded in-memory session map with TTL and maximum entries. Work is
+  serialized per session; a decision is deduplicated per turn; application
+  results must match the latest decision and revision; applied results for a
+  stop decision are rejected.
+- `src/modelmux/cli.py` and `python -m modelmux`: `modelmux validate` and
+  `modelmux serve`. `serve` refuses non-loopback hosts, missing tokens, and
+  invalid ports; the service extra is imported lazily.
+- Added the `modelmux` console script and the service extra to the CI install.
+- Updated README, `.env.example`, and `tests/README.md`.
+
+### Verification
+
+- `uv run pytest -q` passed: 248 tests.
+- `uv run ruff format --check src tests scripts`, `uv run ruff check src tests
+  scripts`, and `uv run mypy` passed (15 source files).
+- `uv run modelmux validate --config examples/router.toml` and the same command
+  through `python -m modelmux` returned the expected structured JSON.
+- Service tests cover auth, Origin/Host rejection, request limits, concurrency
+  saturation, turn deduplication, stale revisions, idempotent acknowledgments,
+  unknown decisions, out-of-order results, and stop decisions.
+- Offline only; no live Jev call or OpenCode run.
+
+### Remaining
+
+- Cache facts and a cache-aware policy are deferred until the OpenCode
+  integration can report real values. Store cache state per request, for the
+  current model only.
+- Local judge selection is deferred until 100-200 real tasks are labelled for
+  the four questions. Use a downloaded model, not training or ONNX, initially.
+- The service is an in-memory local boundary; restart recovery, durable
+  sequencing, and multi-process coordination remain out of scope.

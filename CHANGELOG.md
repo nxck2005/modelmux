@@ -4,6 +4,38 @@ Notable changes are recorded here. The project is pre-1.0, so minor releases may
 contain compatibility changes; the compatibility notes below call out the
 changes that require a caller or configuration update.
 
+## Unreleased — judge preflight and local service
+
+### Changed
+
+- The router now checks the current effective configuration before calling the
+  judge. An unusable current route goes straight to compatibility recovery, so
+  a judge outage can no longer change the outcome.
+- A first turn with no compatible candidate, or one that cannot be applied
+  before generation, stops without a judge call. Empty availability is handled
+  the same way.
+
+### Added
+
+- `modelmux validate --config ...` and `modelmux serve --config ...`, plus the
+  `python -m modelmux` entry point.
+- A loopback-only Starlette service with `POST /v1/route`,
+  `POST /v1/applications`, and `GET /healthz`. It uses bearer authentication,
+  rejects browser `Origin` requests, validates `Host`, caps requests at 2 MiB
+  and concurrency at 8, serializes work per session, deduplicates decisions per
+  turn, and rejects stale or out-of-order application results.
+- Structured JSON route and application logs on stderr. They contain
+  identifiers, actions, reasons, selections, judge identity, and scores, never
+  prompt text or credentials.
+
+### Compatibility notes
+
+- Running the service requires the optional `service` extra and a non-empty
+  `MODELMUX_SERVICE_TOKEN`.
+- The service refuses non-loopback bind addresses in V1.
+- The router no longer calls the judge on invalid-current or first-turn
+  impossible paths; decisions on those paths carry `observation: null`.
+
 ## Unreleased — security hardening
 
 Applies the actionable findings from [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).

@@ -47,10 +47,16 @@ Relevant security properties:
   This is a known limitation; reports of concrete bypasses or missing
   mitigations are welcome.
 
-The HTTP service, CLI, gateway, and harness integrations are not implemented in
-this version. Reports about them should wait until the relevant code exists;
-the implementation plan records the required controls (loopback bind, bearer
-token, request/concurrency limits, log redaction, and session sequencing).
+The local HTTP service and CLI are implemented. The service binds loopback
+only, requires a shared bearer token from `MODELMUX_SERVICE_TOKEN`, rejects
+browser `Origin` requests, validates `Host`, caps requests at 2 MiB and
+concurrency at 8, serializes work per session, deduplicates decisions per turn,
+and rejects stale or out-of-order application results. Its in-memory session
+map is bounded by TTL and size and stores no prompts. It is not a durable
+session authority.
+
+The gateway and harness integrations are not implemented. The implementation
+plan records their remaining controls.
 
 See [CHANGELOG.md](CHANGELOG.md) for the security-hardening changes and
 compatibility notes, and [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) for the
